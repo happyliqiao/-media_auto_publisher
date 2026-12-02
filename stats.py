@@ -152,6 +152,28 @@ def classify_title(title):
     return labels
 
 
+# 标题风格分两代，用于长期 A/B 对照：
+# 旧风格 = 劝诫/泛经验式（别再把AI当搜索引擎用了）
+# 新风格 = 具体工具 + 具体结果（用通义千问写 Excel 公式，3 分钟搞定多条件统计）
+TOOL_NAMES = [
+    "DeepSeek", "Kimi", "豆包", "通义千问", "通义听悟", "WPS AI", "飞书妙记",
+    "ChatGPT", "Claude", "Otter", "Perplexity", "Gamma", "Canva", "Excel",
+]
+
+
+def title_style(title):
+    """"具体工具+结果" 优先判定；否则归为旧风格。"""
+    has_tool = any(name in title for name in TOOL_NAMES)
+    has_result = any(
+        k in title for k in ("分钟", "搞定", "一次算完", "出初稿", "怎么用", "多少", "快")
+    )
+    if has_tool and has_result:
+        return "新风格:具体工具+结果"
+    if has_tool:
+        return "含工具名"
+    return "旧风格:泛经验"
+
+
 def analyze():
     """基于历史快照给出可验证的优化建议。"""
     rows = latest_rows()
@@ -221,6 +243,19 @@ def analyze():
         )
     click_ranked.sort(key=lambda x: x["avg_ctr"], reverse=True)
     result["title_click_features"] = click_ranked
+
+    # 新旧标题风格对照：每篇单独归一类，避免一篇算进两组造成重复计数
+    style_stats = {}
+    for row in with_impressions:
+        style = title_style(row["title"])
+        bucket = style_stats.setdefault(style, {"count": 0, "impressions": 0, "reads": 0})
+        bucket["count"] += 1
+        bucket["impressions"] += row["impressions"]
+        bucket["reads"] += row["reads"]
+    for style, bucket in style_stats.items():
+        bucket["avg_impressions"] = round(bucket["impressions"] / bucket["count"], 1) if bucket["count"] else 0
+        bucket["ctr"] = round(bucket["reads"] / bucket["impressions"], 4) if bucket["impressions"] else 0.0
+    result["title_style_compare"] = style_stats
 
     if len(with_reads) >= 5:
         by_read = sorted(with_reads, key=lambda r: r["reads"], reverse=True)[:5]
