@@ -302,6 +302,51 @@ class ContentGenerator:
             pass
         return current
 
+    def _title_weights(self):
+        """读取数据模块给出的标题特征权重，读不到就用空权重。"""
+        path = ROOT / "storage" / "content_advice.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        weights = data.get("title_weights") or {}
+        if not isinstance(weights, dict):
+            return {}
+        return {k: float(v) for k, v in weights.items() if isinstance(v, (int, float))}
+
+    @staticmethod
+    def _title_features(title):
+        """和 stats.py 保持同一套标题特征判断，避免两边口径不一致。"""
+        from stats import classify_title
+
+        return classify_title(title)
+
+    def _pick_candidate(self, candidates, seq):
+        """在候选里按数据加权挑选。
+
+        默认仍按 seq 轮转，保证长期不重复；加权只在多个候选同时可用时
+        小幅改变优先级（权重上限由 stats 控制在 0.85~1.35），
+        数据少时不至于把内容带偏。
+        """
+        weights = self._title_weights()
+        if not weights:
+            return candidates[seq % len(candidates)]
+
+        scored = []
+        for scene, version, angle in candidates:
+            title = version["title"] if version else scene["title"]
+            score = 1.0
+            for label in self._title_features(title):
+                score *= weights.get(label, 1.0)
+            scored.append((score, scene, version, angle))
+
+        best = max(score for score, *_ in scored)
+        if not scored:
+            return candidates[seq % len(candidates)]
+        # 只在得分最高的那一档里按 seq 轮转，既尊重数据又不至于每次都挑同一篇
+        top = [(s, c, v, a) for s, c, v, a in scored if abs(s - best) < 1e-9]
+        return top[seq % len(top)][1:]
+
     def _generate_with_compose(self, now, recent_texts):
         """按场景生成：每篇聚焦一个具体任务，讲清楚用什么工具、怎么下手。
 
@@ -324,7 +369,7 @@ class ContentGenerator:
                     candidates.append((scene, version, index + 1))
 
         if candidates:
-            scene, version, angle = candidates[seq % len(candidates)]
+            scene, version, angle = self._pick_candidate(candidates, seq)
             self.last_scene_title = scene["title"]
             if version is None:
                 return self.build_scene_article(scene, disclaimer)

@@ -67,6 +67,18 @@ def run_once(config):
     tz = get_timezone(config)
     now = datetime.now(tz)
 
+    # 每轮生成前刷新一次数据建议，供生成器按历史表现加权选标题。
+    # 抓取失败或还没有数据时，生成器自动退回默认轮转，不影响发布。
+    try:
+        import stats
+
+        advice = stats.analyze()
+        stats.write_advice(advice)
+        if advice.get("status") != "ok":
+            print(f"advice_status={advice['status']}")
+    except Exception as exc:
+        print(f"advice_refresh_failed={exc.__class__.__name__}: {exc}")
+
     generator = ContentGenerator(config)
     reviewer = ContentReviewer(config)
     storage = ContentStorage(config)
@@ -224,6 +236,30 @@ def release_daemon_lock(lock_path):
         pass
 
 
+def collect_stats_if_due(config, min_gap_minutes=60):
+    """定期把后台作品数据抓进历史记录。抓取失败不影响主流程。"""
+    stamp_path = ROOT / "storage" / ".stats_last_run"
+    now = time.time()
+    try:
+        last = float(stamp_path.read_text(encoding="utf-8").strip() or 0)
+    except (OSError, ValueError):
+        last = 0
+    if now - last < min_gap_minutes * 60:
+        return False
+    try:
+        import stats
+
+        rows = stats.collect()
+        if rows is not None:
+            stats.save_snapshot(rows)
+            print(f"stats_collected={len(rows)}")
+        stamp_path.parent.mkdir(parents=True, exist_ok=True)
+        stamp_path.write_text(str(now), encoding="utf-8")
+    except Exception as exc:
+        print(f"stats_collect_failed={exc.__class__.__name__}: {exc}")
+    return True
+
+
 def _pending_queue_exists(config):
     """队列里是否还有未发布的内容。"""
     queue_dir = Path(config.get("storage_dir", "")) / "_publish_queue" / "toutiao"
@@ -258,6 +294,7 @@ def daemon(config):
             resumed = True
 
         while True:
+            collect_stats_if_due(config)
             if resumed:
                 resumed = False
             else:

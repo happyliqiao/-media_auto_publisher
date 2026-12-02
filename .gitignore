@@ -12,5 +12,8 @@ config.json
 *.log
 storage/daemon.lock
 storage/compose_seq.txt
+storage/stats_history.json
+storage/content_advice.json
+storage/.stats_last_run
 .DS_Store
 Thumbs.db
