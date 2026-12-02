@@ -32,6 +32,19 @@ def load_config():
     with path.open("r", encoding="utf-8") as f:
         config = json.load(f)
 
+    # 相对路径一律相对项目根目录解析，换机器 clone 下来可直接运行，
+    # 不再依赖写死的绝对路径。
+    storage_dir = config.get("storage_dir") or "storage_archive"
+    if not os.path.isabs(storage_dir):
+        storage_dir = str(ROOT / storage_dir)
+    config["storage_dir"] = storage_dir
+
+    gen_cfg = config.setdefault("generation", {})
+    key_file = gen_cfg.get("api_key_file") or ".env"
+    if not os.path.isabs(key_file):
+        key_file = str(ROOT / key_file)
+    gen_cfg["api_key_file"] = key_file
+
     # 云端（GitHub Actions / Linux 服务器）用环境变量覆盖本地路径，
     # 这样同一份 config.example.json 可以在 Windows 和 Linux 上复用。
     storage_dir = os.getenv("MAP_STORAGE_DIR")
@@ -50,6 +63,11 @@ def load_config():
             config.setdefault("schedule", {})["publish_hours"] = [start_h, end_h]
         except ValueError:
             print(f"warning=invalid MAP_PUBLISH_HOURS value={publish_hours}")
+
+    # start_date 留空表示"第一次运行就是第 1 周"，避免沿用别人的旧日期直接跳到高频档
+    schedule_cfg = config.setdefault("schedule", {})
+    if not schedule_cfg.get("start_date"):
+        schedule_cfg["start_date"] = datetime.now(get_timezone(config)).date().isoformat()
     return config
 
 

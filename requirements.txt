@@ -1,5 +1,11 @@
 # 浏览器自动化发布（今日头条等）所需；dry-run 与本地模板生成不依赖它
 playwright>=1.40
 
+# 封面与正文配图生成
+pillow>=10.0
+
+# Windows 上 zoneinfo 需要它来解析 Asia/Shanghai
+tzdata>=2024.1
+
 # 可选：使用 OpenAI API 生成内容时安装
 # openai>=1.0
