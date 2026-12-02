@@ -80,7 +80,20 @@ def run_once(config):
     # 未通过审核（例如与近期内容重复）的稿件不进入正式存档和查重基线
     saved = storage.save(content, now, review, rejected=not review["passed"])
 
-    publish_result = publishers.publish(content, saved, review)
+    # 配图：按本篇文章的标题和步骤生成，图文内容同源，不会出现图和文对不上
+    cover_path = body_image_path = None
+    try:
+        import images
+
+        scene_title = generator.last_scene_title
+        cover_path = images.build_cover(content, scene_title)
+        body_image_path = images.build_body_image(content, scene_title)
+    except Exception as exc:  # 配图失败不阻断发布，退化为纯文字
+        print(f"image_build_failed={exc.__class__.__name__}: {exc}")
+
+    publish_result = publishers.publish(
+        content, saved, review, cover=cover_path, body_image=body_image_path
+    )
 
     print(f"title={review.get('title', '')}")
     print(f"saved={saved}")

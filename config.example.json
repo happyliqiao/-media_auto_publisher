@@ -72,8 +72,7 @@
       "稳赚不赔"
     ],
     "required_terms": [
-      "AI",
-      "普通人"
+      "AI"
     ],
     "max_similarity": 0.65,
     "block_on_duplicate": true,

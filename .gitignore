@@ -2,6 +2,10 @@ __pycache__/
 *.py[cod]
 logs/
 browser_state/
+.venv/
+images/
+_local_storage/
+_t/
 config.json
 *.local.json
 .env

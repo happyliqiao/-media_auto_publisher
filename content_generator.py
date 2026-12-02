@@ -5,6 +5,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from scenes import SCENE_POOL
+
 
 ROOT = Path(__file__).resolve().parent
 
@@ -255,6 +257,8 @@ def _recent_titles(recent_texts):
 class ContentGenerator:
     def __init__(self, config):
         self.config = config
+        # 本次生成的场景标题，配图模块据此取主题色
+        self.last_scene_title = ""
 
     def generate(self, now, recent_texts=None):
         recent_texts = recent_texts or []
@@ -299,32 +303,89 @@ class ContentGenerator:
         return current
 
     def _generate_with_compose(self, now, recent_texts):
-        seq = self._next_seq()
-        rng = random.Random(f"compose-{seq}")
+        """按场景生成：每篇聚焦一个具体任务，讲清楚用什么工具、怎么下手。
 
+        选取策略是「最久没讲过的场景」而不是随机抽——这样连续几天不会连着
+        讲同一个任务；如果所有场景都已经讲过（标题都被用掉了），就按顺序轮转。
+        """
         disclaimer = self.config["topic"]["required_disclaimer"]
         used = set(_recent_titles(recent_texts))
 
-        available = [t for t in TITLES if t not in used] or TITLES
-        title = available[seq % len(available)]
+        seq = self._next_seq()
 
-        # 随机抽 6 节后按素材池原顺序排列，保证行文逻辑连贯
-        picked = sorted(rng.sample(range(len(SECTIONS)), 6))
-        opening = rng.choice(OPENINGS)
-        transition = rng.choice(TRANSITIONS)
-        closing = rng.choice(CLOSINGS)
+        # 每个场景有 1 个主版本 + 若干 "versions" 备用版本，共 4 个正文视角。
+        # 一轮把 32 个视角轮完（8 场景 x 4 视角），足够一天 4 篇跑一整周不重复。
+        candidates = []
+        for scene in SCENE_POOL:
+            if scene["title"] not in used:
+                candidates.append((scene, None, 0))
+            for index, version in enumerate(scene.get("versions") or []):
+                if version["title"] not in used:
+                    candidates.append((scene, version, index + 1))
 
-        parts = [f"# {title}", "", opening, "", transition, ""]
-        for index in picked:
-            section = SECTIONS[index]
-            parts.append(f"## {section['heading']}")
+        if candidates:
+            scene, version, angle = candidates[seq % len(candidates)]
+            self.last_scene_title = scene["title"]
+            if version is None:
+                return self.build_scene_article(scene, disclaimer)
+            return self.build_scene_article(
+                scene, disclaimer, title=version["title"], version=version
+            )
+
+        # 所有视角都用过了：退回最近讲得最少的那个场景的主版本，
+        # 由审核器的查重兜底拦下，避免无限重发同一篇。
+        order = {s["title"]: i for i, s in enumerate(SCENE_POOL)}
+        positions = [order[t] for t in _recent_titles(recent_texts) if t in order]
+        start = (max(positions) + 1) % len(SCENE_POOL) if positions else 0
+        self.last_scene_title = SCENE_POOL[start]["title"]
+        return self.build_scene_article(SCENE_POOL[start], disclaimer)
+
+    @staticmethod
+    def build_scene_article(scene, disclaimer, title=None, version=None):
+        """把一个场景素材渲染成完整的 Markdown 正文。
+
+        version=None 渲染主版本；传入 versions 里的一项时，整篇结构、步骤和
+        措辞都换成那个视角的内容，这是保证长期不重复的关键。
+        """
+        if version:
+            hook = version["hook"]
+            steps = version["steps"]
+            tools_line = version["tools_line"]
+            pitfall_heading = version.get("pitfall_heading", "常见的翻车点")
+            pitfall = version["pitfall"]
+            caution = version["caution"]
+            examples = version.get("examples") or []
+        else:
+            hook = scene["hook"]
+            steps = scene["steps"]
+            tools_line = scene["tools_line"]
+            pitfall_heading = scene.get("pitfall_heading", "常见的翻车点")
+            pitfall = scene["pitfall"]
+            caution = scene["caution"]
+            examples = []
+
+        parts = [f"# {title or scene['title']}", "", hook, ""]
+        for step in steps:
+            parts.append(f"## {step['heading']}")
             parts.append("")
-            parts.append(section["body"])
+            parts.append(step["body"])
             parts.append("")
-        parts.append(closing)
+        parts.append("## 用哪几个工具")
+        parts.append("")
+        parts.append(tools_line)
+        parts.append("")
+        parts.append(f"## {pitfall_heading}")
+        parts.append("")
+        parts.append(pitfall)
+        parts.append("")
+        for example in examples:
+            parts.append("## 一个具体的例子")
+            parts.append("")
+            parts.append(example)
+            parts.append("")
+        parts.append(f"提醒：{caution}")
         parts.append("")
         parts.append(f"提示：{disclaimer}")
-
         return "\n".join(parts) + "\n"
 
     # -- 大模型生成 -----------------------------------------------------------

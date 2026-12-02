@@ -527,6 +527,100 @@ def fill_article(page, title, body):
     return title_selector, body_selector
 
 
+def clear_editor(page):
+    """清空正文编辑器，为「先插图、后填文」做准备。
+
+    头条的图片总是追加在光标处。如果先填正文再插图，图片会全部堆到文末；
+    所以正确顺序是：填标题 → 清空正文 → 插图 → 在文首输入正文。
+    """
+    try:
+        editor = page.locator(".ProseMirror").first
+        editor.click()
+        page.keyboard.press("Control+A")
+        page.wait_for_timeout(250)
+        page.keyboard.press("Backspace")
+        page.wait_for_timeout(700)
+        text = editor.inner_text().strip()
+        return text == "" or "请输入正文" in text
+    except Exception as exc:
+        print(f"clear_editor_failed={exc.__class__.__name__}: {exc}")
+        return False
+
+
+def place_images_after_title(page, body):
+    """把已插入的图片挪到正文开头（标题下方），再补回正文。
+
+    实测：全选删除只清掉文字块，图片节点是原子节点、不在文字选区里，
+    所以「先插图 → 再输入正文」天然得到「图在上、文在下」的顺序。
+    """
+    try:
+        editor = page.locator(".ProseMirror").first
+        editor.click()
+        page.keyboard.press("Control+Home")
+        page.wait_for_timeout(200)
+        page.keyboard.insert_text(body)
+        page.wait_for_timeout(1200)
+        return True
+    except Exception as exc:
+        print(f"place_images_failed={exc.__class__.__name__}: {exc}")
+        return False
+
+
+def insert_images(page, image_paths):
+    """把本地图片上传并插入正文，返回成功插入的图片数量。
+
+    头条的入口是工具栏「图片」按钮 → 抽屉（上传图片/免费正版图库/…）
+    → 「本地上传」的 input[type=file] → 上传完成后选中缩略图 → 点「确定」。
+    实测上传走 POST /spice/image，成功后图片直接进编辑器并自动成为封面候选。
+    """
+    inserted = 0
+    for path in image_paths or []:
+        if not path or not Path(path).exists():
+            print(f"image_skipped=missing_file {path}")
+            continue
+        try:
+            before = page.locator(".ProseMirror img").count()
+            page.locator(".syl-toolbar-tool.image").first.click()
+            page.wait_for_timeout(2000)
+
+            drawer = page.locator(".byte-drawer").first
+            drawer.wait_for(state="visible", timeout=8000)
+
+            drawer.locator("input[type=file]").first.set_input_files(str(path))
+            # 上传后抽屉里出现缩略图，需要等图床返回
+            drawer.locator(".pic-select-image-item").first.wait_for(state="visible", timeout=20000)
+            page.wait_for_timeout(800)
+
+            drawer.locator(".pic-select-image-item").last.click()
+            page.wait_for_timeout(600)
+
+            confirm = drawer.locator("button:has-text('确定')").first
+            if confirm.count():
+                confirm.click()
+                page.wait_for_timeout(3000)
+
+            count = page.locator(".ProseMirror img").count()
+            if count > before:
+                inserted += 1
+                print(f"image_ok={Path(path).name} editor_images={count}")
+            else:
+                print(f"image_not_inserted={Path(path).name}")
+                # 抽屉没关上就关掉，避免挡住后面的操作
+                close = drawer.locator(".byte-drawer-close-icon").first
+                if close.count():
+                    try:
+                        close.click(timeout=2000)
+                    except Exception:
+                        pass
+        except Exception as exc:
+            print(f"image_failed={Path(path).name} {exc.__class__.__name__}: {exc}")
+            try:
+                page.keyboard.press("Escape")
+            except Exception:
+                pass
+    return inserted
+
+
 # --------------------------------------------------------------------------
 # 发布选项
 # --------------------------------------------------------------------------
@@ -774,10 +868,14 @@ def publish_latest(dry_run=True):
     queue_path = latest_toutiao_queue(config)
     queue, content = read_content_from_queue(queue_path)
     title, body = split_title_body(content)
+    image_paths = [
+        p for p in (queue.get("cover_image"), queue.get("body_image")) if p
+    ]
 
     print(f"title={title}")
     print(f"body_chars={len(body)}")
     print(f"queue={queue_path}")
+    print(f"images={len(image_paths)}")
 
     fingerprint = published_fingerprint(title, body)
     print(f"fingerprint={fingerprint}")
@@ -825,6 +923,18 @@ def publish_latest(dry_run=True):
         title_selector, body_selector = fill_article(page, title, body)
         print(f"title_selector={title_selector}")
         print(f"body_selector={body_selector}")
+
+        # 图片插入顺序：清空正文 → 插图 → 文首填正文，得到「图在上、文在下」
+        if image_paths:
+            cleared = clear_editor(page)
+            print(f"editor_cleared={cleared}")
+            inserted = insert_images(page, image_paths)
+            print(f"images_inserted={inserted}")
+            if inserted:
+                place_images_after_title(page, body)
+                page.wait_for_timeout(1000)
+                final_text = page.locator(".ProseMirror").first.inner_text()
+                print(f"body_chars_after_images={len(final_text.replace(chr(10), ''))}")
 
         if not title_selector or not body_selector:
             screenshot = LOG_DIR / "toutiao_publish_debug.png"
@@ -962,6 +1072,7 @@ def publish_latest(dry_run=True):
         queue["consumed_at"] = queue["submitted_at"]
         queue["submit_screenshot"] = str(screenshot)
         queue["publish_api_detail"] = api_detail
+        queue["editor_images"] = page.locator(".ProseMirror img").count()
         queue_path.write_text(json.dumps(queue, ensure_ascii=False, indent=2), encoding="utf-8")
 
         pgc_id = None
