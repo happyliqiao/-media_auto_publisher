@@ -314,6 +314,16 @@ class ContentGenerator:
             return {}
         return {k: float(v) for k, v in weights.items() if isinstance(v, (int, float))}
 
+    def _writing_style(self):
+        """读取复盘给出的文案风格，读不到就返回空字符串（用默认写法）。"""
+        path = ROOT / "storage" / "content_advice.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        style = data.get("writing_style") or ""
+        return style if isinstance(style, str) else ""
+
     @staticmethod
     def _title_features(title):
         """和 stats.py 保持同一套标题特征判断，避免两边口径不一致。"""

@@ -7,6 +7,7 @@
 - 头条推荐 16:9 或 4:3，这里出 1280x720。
 """
 
+import json
 from pathlib import Path
 
 try:
@@ -114,6 +115,17 @@ def _wrap_title(text, font, max_width, draw):
     return [ln.strip() for ln in lines if ln.strip()]
 
 
+def _image_style():
+    """读取复盘给出的图片风格，决定封面强调哪类信息。"""
+    path = ROOT / "storage" / "content_advice.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    style = data.get("image_style") or ""
+    return style if isinstance(style, str) else ""
+
+
 def build_cover(article, scene_title, out_path=None):
     """按文章内容画一张 1280x720 的封面。返回图片路径。"""
     if Image is None:
@@ -159,10 +171,13 @@ def build_cover(article, scene_title, out_path=None):
         draw.text((80, y), line, font=title_font, fill=(255, 255, 255))
         y += 88
 
-    # 正文首句，作为副标题（限两行）。按标点折行，避免句号被挤到下一行开头
+    # 正文首句，作为副标题。按标点折行，避免句号被挤到下一行开头。
+    # 图片风格为"放大痛点场景描述"时多留一行，为"突出工具与结果"时只留一行更聚焦
+    style_hint = _image_style()
+    max_subtitle_lines = 1 if "突出工具名" in style_hint or "突出工具" in style_hint else 2
     body_lines = [ln for ln in article.splitlines()[1:] if ln.strip()]
     if body_lines:
-        subtitle = _wrap_title(body_lines[0].strip(), body_font, width - 220, draw)[:2]
+        subtitle = _wrap_title(body_lines[0].strip(), body_font, width - 220, draw)[:max_subtitle_lines]
         subtitle = [ln.strip("，。、；：！？,.;:!? ") for ln in subtitle]
         y += 16
         for line in subtitle:
